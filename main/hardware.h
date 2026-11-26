@@ -28,7 +28,7 @@ esp_err_t hardware_init(void);
 bool hardware_read_dht(float *temperature, float *humidity);
 bool hardware_read_mq2(int *raw);
 void hardware_alarm(bool led, bool buzzer);
-/* Call each function from its corresponding display task after hardware_init(). */
 void hardware_display_lcd(const AlarmData *data);
 void hardware_display_oled(const AlarmData *data);
+
 #endif

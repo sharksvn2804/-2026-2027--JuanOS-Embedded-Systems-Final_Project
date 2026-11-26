@@ -3,6 +3,7 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "freertos/queue.h"
@@ -19,20 +20,19 @@
 #define SENSOR_TEMPERATURE 1
 #define SENSOR_GAS         2
 
-#define NORMAL      0
-#define HIGH_TEMP   1
-#define HIGH_GAS    2
-#define HIGH_BOTH   3
+#define NORMAL       0
+#define HIGH_TEMP    1
+#define HIGH_GAS     2
+#define HIGH_BOTH    3
 #define SENSOR_ERROR 4
-#define STARTING    5
+#define STARTING     5
 
-/* Chi 2 struct phang de gui du lieu qua 2 queue. Khong struct long/union. */
 typedef struct {
-    int sensor;          // 1: DHT, 2: MQ2
-    float value;         // nhiet do hoac ADC raw
-    float humidity;      // chi dung voi DHT
+    int sensor;
+    float value;
+    float humidity;
     bool valid;
-    int64_t time_ms;     // thoi diem lay mau
+    int64_t time_ms;
 } SensorData;
 
 typedef struct {
@@ -41,7 +41,7 @@ typedef struct {
     int gas;
     bool temperature_valid;
     bool gas_valid;
-    int state;           // 0..5, theo cac define phia tren
+    int state;
 } AlarmData;
 
 extern QueueHandle_t SensorDataQueue;

@@ -17,7 +17,7 @@ void TemperatureTask(void *parameter)
         // Thông báo rằng DHT bị lỗi:
         if (!data.valid) ESP_LOGW("TEMP", "DHT11 timeout/checksum error");
         data.time_ms = esp_timer_get_time() / 1000;
-        
+
         if (xQueueSend(SensorDataQueue, &data, pdMS_TO_TICKS(20)) != pdPASS) {
             ESP_LOGW("TEMP", "SensorDataQueue day, bo mau DHT");
         }
@@ -39,7 +39,7 @@ void GasSensorTask(void *parameter)
         data.value = raw;
         data.valid = read_ok && (now - start_time_ms >= MQ2_WARMUP_MS);
 
-        // Kiểm tra lỗi dọc ADC:
+        // Kiểm tra lỗi đọc ADC:
         if (!read_ok) ESP_LOGW("GAS", "ADC read error");
         data.time_ms = now;
 
@@ -184,11 +184,8 @@ void LCDTask(void *parameter)
     AlarmData data;
 
     while (1) {
-        EventBits_t bits = xEventGroupWaitBits(
-            system_events, LCD_REFRESH_BIT, pdTRUE, pdFALSE, pdMS_TO_TICKS(500));
-        if ((bits & LCD_REFRESH_BIT) != 0) {
-            ESP_LOGI("LCD", "Refresh by event bit");
-        }
+        xEventGroupWaitBits(
+            system_events, LCD_REFRESH_BIT, pdTRUE, pdFALSE, portMAX_DELAY);
 
         if (xQueuePeek(AlarmQueue, &data, 0) == pdPASS) {
             hardware_display_lcd(&data);
@@ -202,11 +199,8 @@ void OLEDTask(void *parameter)
     AlarmData data;
 
     while (1) {
-        EventBits_t bits = xEventGroupWaitBits(
-            system_events, OLED_REFRESH_BIT, pdTRUE, pdFALSE, pdMS_TO_TICKS(500));
-        if ((bits & OLED_REFRESH_BIT) != 0) {
-            ESP_LOGI("OLED", "Refresh by event bit");
-        }
+        xEventGroupWaitBits(
+            system_events, OLED_REFRESH_BIT, pdTRUE, pdFALSE, portMAX_DELAY);
 
         if (xQueuePeek(AlarmQueue, &data, 0) == pdPASS) {
             if (data.temperature_valid) {
