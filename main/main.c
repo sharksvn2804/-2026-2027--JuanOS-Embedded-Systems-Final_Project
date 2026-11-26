@@ -1,7 +1,11 @@
 #include <stdlib.h>
+
 #include "esp_log.h"
 #include "esp_timer.h"
+
+#include "freertos/FreeRTOS.h"
 #include "freertos/timers.h"
+
 #include "alarm_project.h"
 #include "hardware.h"
 
@@ -44,7 +48,6 @@ void app_main(void)
 
     ESP_LOGI("MAIN", "HARDWARE: %d tasks, %d queues", TASK_COUNT, QUEUE_COUNT);
 
-    // ESP-IDF tinh stack theo byte. Moi task tao bang xTaskCreate rieng le.
     if (xTaskCreate(TemperatureTask, "TemperatureTask", 3072, NULL, 3, NULL) != pdPASS) {
         ESP_LOGE("MAIN", "Loi tao TemperatureTask");
         abort();
@@ -78,7 +81,7 @@ void app_main(void)
     TimerHandle_t display_timer = xTimerCreate(
         "DisplayRefresh",
         pdMS_TO_TICKS(500),
-        pdTRUE,  // Auto-reload
+        pdTRUE,
         NULL,
         display_refresh_callback
     );
