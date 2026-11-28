@@ -209,7 +209,7 @@ void AlarmTask(void *parameter)
                 mute_until_ms = now + ALARM_MUTE_MS;
                 ESP_LOGI("ALARM", "ACK: tat coi tam thoi 30 giay");
             }
-            if (ack_pressed && data.state == NORMAL) {
+            if (ack_pressed && (data.state == NORMAL || data.state == STARTING)) {
                 xEventGroupSetBits(system_events, OLED_NEXT_PAGE_BIT);
             }
 
@@ -273,7 +273,7 @@ void OLEDTask(void *parameter)
 
         if (xQueuePeek(AlarmQueue, &data, 0) == pdPASS) {
             // Uu tien hien trang thai canh bao hoac loi cam bien.
-            if (data.state != NORMAL) {
+            if (data.state != NORMAL && data.state != STARTING) {
                 page = OLED_PAGE_LIVE;
             } else if ((bits & OLED_NEXT_PAGE_BIT) != 0) {
                 page = page == OLED_PAGE_STATISTICS ? OLED_PAGE_LIVE : page + 1;
