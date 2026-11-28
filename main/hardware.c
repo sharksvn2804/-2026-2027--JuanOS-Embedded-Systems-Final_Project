@@ -57,7 +57,7 @@ done:
     portEXIT_CRITICAL(&dht_lock);
     if (!ok) return false;
     // Lấy dữ liệu độ ẩm:
-    *humidity = bytes[0] + bytes[1] * 0.1f;                   
+    *humidity = bytes[0] + bytes[1] * 0.1f;
     // Lấy dữ liệu nhiệt độ:
     *temperature = (bytes[2] & 0x7f) + (bytes[3] & 0x7f) * 0.1f;
     if (bytes[3] & 0x80) *temperature = -*temperature;
@@ -159,6 +159,7 @@ static const uint8_t digits[10][5] = {
     {0x3c,0x4a,0x49,0x49,0x30},{1,0x71,9,5,3},
     {0x36,0x49,0x49,0x49,0x36},{6,0x49,0x49,0x29,0x1e}
 };
+
 static const uint8_t letters[26][5] = {
     {0x7e,0x11,0x11,0x11,0x7e},{0x7f,0x49,0x49,0x49,0x36},
     {0x3e,0x41,0x41,0x41,0x22},{0x7f,0x41,0x41,0x22,0x1c},
@@ -244,12 +245,17 @@ static DisplayValues display_values(const AlarmData *data)
 
 static bool i2c_take(const char *display)
 {
-    if (xSemaphoreTake(i2c_mutex, 0) == pdTRUE) {
-        return true;
+    bool waited = xSemaphoreTake(i2c_mutex, 0) != pdTRUE;
+    if (waited) {
+        ESP_LOGI("I2C", "%s: mutex busy, waiting", display);
+        if (xSemaphoreTake(i2c_mutex, portMAX_DELAY) != pdTRUE) {
+            ESP_LOGE("I2C", "%s: failed to acquire mutex", display);
+            return false;
+        }
     }
 
-    ESP_LOGI("I2C", "%s: mutex busy, waiting", display);
-    return xSemaphoreTake(i2c_mutex, portMAX_DELAY) == pdTRUE;
+    ESP_LOGI("I2C", "%s: mutex acquired%s", display, waited ? " after waiting" : "");
+    return true;
 }
 
 void hardware_display_lcd(const AlarmData *data)
@@ -270,7 +276,15 @@ void hardware_display_lcd(const AlarmData *data)
     }
 
     ready = (ready || lcd_init()) && lcd_line(0, top) && lcd_line(1, bottom);
-    xSemaphoreGive(i2c_mutex);
+    if (ready) {
+        ESP_LOGI("I2C", "LCDTask: update OK");
+    }
+
+    if (xSemaphoreGive(i2c_mutex) == pdTRUE) {
+        ESP_LOGI("I2C", "LCDTask: mutex released");
+    } else {
+        ESP_LOGE("I2C", "LCDTask: failed to release mutex");
+    }
 
     if (!ready) {
         next_retry_ms = esp_timer_get_time() / 1000 + DISPLAY_RETRY_MS;
@@ -278,7 +292,7 @@ void hardware_display_lcd(const AlarmData *data)
     }
 }
 
-void hardware_display_oled(const AlarmData *data)
+void hardware_display_oled(const AlarmData *data, OledPage page)
 {
     static bool ready;
     static int64_t next_retry_ms;
@@ -286,23 +300,73 @@ void hardware_display_oled(const AlarmData *data)
         return;
     }
 
-    DisplayValues values = display_values(data);
     char line[64];
     memset(framebuffer, 0, sizeof(framebuffer));
-    snprintf(line, sizeof(line), "TEMP:%s C", values.temperature);
-    oled_text(0, line);
-    snprintf(line, sizeof(line), "HUM:%s %%", values.humidity);
-    oled_text(1, line);
-    snprintf(line, sizeof(line), "MQ2:%s RAW", values.gas);
-    oled_text(2, line);
-    oled_text(3, state_text(data->state));
+    if (page == OLED_PAGE_HISTORY) {
+        oled_text(0, "ALARM HISTORY");
+        if (data->alarm_count == 0) {
+            oled_text(1, "NO EVENTS YET");
+        }
+        for (unsigned i = 0; i < ALARM_HISTORY_SIZE && i < data->alarm_count; ++i) {
+            const AlarmEvent *event = &data->history[i];
+            int row = 1 + (int)i * (OLED_HEIGHT == 64 ? 2 : 1);
+            snprintf(line, sizeof(line), "%luS %s", (unsigned long)event->elapsed_s,
+                     state_text(event->state));
+            oled_text(row, line);
+#if OLED_HEIGHT == 64
+            char temperature[12] = "--";
+            char gas[12] = "--";
+            if (event->temperature_valid) {
+                snprintf(temperature, sizeof(temperature), "%.1f", event->temperature);
+            }
+            if (event->gas_valid) {
+                snprintf(gas, sizeof(gas), "%d", event->gas);
+            }
+            snprintf(line, sizeof(line), "T:%sC G:%s", temperature, gas);
+            oled_text(row + 1, line);
+#endif
+        }
+    } else if (page == OLED_PAGE_STATISTICS) {
+        oled_text(0, "SESSION STATISTICS");
+        if (data->has_max_temperature) {
+            snprintf(line, sizeof(line), "MAX TEMP:%.1f C", data->max_temperature);
+        } else {
+            snprintf(line, sizeof(line), "MAX TEMP:--");
+        }
+        oled_text(1, line);
+        if (data->has_max_gas) {
+            snprintf(line, sizeof(line), "MAX MQ2:%d RAW", data->max_gas);
+        } else {
+            snprintf(line, sizeof(line), "MAX MQ2:--");
+        }
+        oled_text(2, line);
+        snprintf(line, sizeof(line), "EVENTS:%lu", (unsigned long)data->alarm_count);
+        oled_text(3, line);
+    } else {
+        DisplayValues values = display_values(data);
+        snprintf(line, sizeof(line), "TEMP:%s C", values.temperature);
+        oled_text(0, line);
+        snprintf(line, sizeof(line), "HUM:%s %%", values.humidity);
+        oled_text(1, line);
+        snprintf(line, sizeof(line), "MQ2:%s RAW", values.gas);
+        oled_text(2, line);
+        oled_text(3, state_text(data->state));
+    }
 
     if (!i2c_take("OLEDTask")) {
         return;
     }
 
     ready = (ready || oled_init()) && oled_flush();
-    xSemaphoreGive(i2c_mutex);
+    if (ready) {
+        ESP_LOGI("I2C", "OLEDTask: update OK");
+    }
+
+    if (xSemaphoreGive(i2c_mutex) == pdTRUE) {
+        ESP_LOGI("I2C", "OLEDTask: mutex released");
+    } else {
+        ESP_LOGE("I2C", "OLEDTask: failed to release mutex");
+    }
 
     if (!ready) {
         next_retry_ms = esp_timer_get_time() / 1000 + DISPLAY_RETRY_MS;

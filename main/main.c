@@ -21,6 +21,19 @@ static void display_refresh_callback(TimerHandle_t timer)
     xEventGroupSetBits(system_events, LCD_REFRESH_BIT | OLED_REFRESH_BIT);
 }
 
+static void ack_button_isr(void *parameter)
+{
+    (void)parameter;
+    BaseType_t higher_priority_task_woken = pdFALSE;
+
+    // Khoa ngat den khi AlarmTask thay nut da nha on dinh.
+    gpio_intr_disable(ACK_BUTTON_GPIO);
+    vTaskNotifyGiveFromISR(alarm_task_handle, &higher_priority_task_woken);
+    if (higher_priority_task_woken == pdTRUE) {
+        portYIELD_FROM_ISR();
+    }
+}
+
 void app_main(void)
 {
     ESP_ERROR_CHECK(hardware_init());
@@ -57,7 +70,7 @@ void app_main(void)
         abort();
     }
 
-    // Tao AlarmTask truoc de MonitoringTask co handle gui notification.
+    // Lay handle cho ISR cua nut ACK truoc khi bat ngat.
     if (xTaskCreate(AlarmTask, "AlarmTask", 3072, NULL, 5, &alarm_task_handle) != pdPASS) {
         ESP_LOGE("MAIN", "Loi tao AlarmTask");
         abort();
@@ -90,6 +103,21 @@ void app_main(void)
         ESP_LOGE("MAIN", "Khong khoi dong duoc timer hien thi");
         abort();
     }
+
+    // Cau hinh va bat ngat sau khi da co alarm_task_handle.
+    const gpio_config_t ack_button_config = {
+        .pin_bit_mask = 1ULL << ACK_BUTTON_GPIO,
+        .mode = GPIO_MODE_INPUT,
+        .pull_up_en = GPIO_PULLUP_ENABLE,
+        .pull_down_en = GPIO_PULLDOWN_DISABLE,
+        .intr_type = GPIO_INTR_DISABLE
+    };
+    ESP_ERROR_CHECK(gpio_config(&ack_button_config));
+    ESP_ERROR_CHECK(gpio_install_isr_service(0));
+    ESP_ERROR_CHECK(gpio_isr_handler_add(ACK_BUTTON_GPIO, ack_button_isr, NULL));
+    ESP_ERROR_CHECK(gpio_intr_disable(ACK_BUTTON_GPIO));
+    ESP_ERROR_CHECK(gpio_set_intr_type(ACK_BUTTON_GPIO, GPIO_INTR_NEGEDGE));
+    ESP_ERROR_CHECK(gpio_intr_enable(ACK_BUTTON_GPIO));
 
     ESP_LOGI("MAIN", "Da tao du %d task", TASK_COUNT);
 }

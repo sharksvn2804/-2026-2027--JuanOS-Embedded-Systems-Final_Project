@@ -5,6 +5,9 @@
 
 /* LCDTask and OLEDTask share the I2C mutex in hardware.c. */
 
+#define ALARM_MUTE_MS 30000
+#define ACK_DEBOUNCE_MS 30
+
 void TemperatureTask(void *parameter)
 {
     (void)parameter;
@@ -73,6 +76,10 @@ void MonitoringTask(void *parameter)
                 if (sensor.valid) {
                     data.temperature = sensor.value;
                     data.humidity = sensor.humidity;
+                    if (!data.has_max_temperature || data.temperature > data.max_temperature) {
+                        data.max_temperature = data.temperature;
+                        data.has_max_temperature = true;
+                    }
                     // Hai nguong tranh bat/tat lien tuc gan nguong.
                     if (data.temperature >= TEMP_ON) temperature_alarm = true;
                     else if (data.temperature <= TEMP_OFF) temperature_alarm = false;
@@ -82,6 +89,10 @@ void MonitoringTask(void *parameter)
                 gas_time = sensor.time_ms;
                 if (sensor.valid) {
                     data.gas = (int)sensor.value;
+                    if (!data.has_max_gas || data.gas > data.max_gas) {
+                        data.max_gas = data.gas;
+                        data.has_max_gas = true;
+                    }
                     if (data.gas >= GAS_ON) gas_alarm = true;
                     else if (data.gas <= GAS_OFF) gas_alarm = false;
                 }
@@ -104,6 +115,22 @@ void MonitoringTask(void *parameter)
             else data.state = SENSOR_ERROR;
         } else data.state = NORMAL;
 
+        // Moi lan chuyen sang trang thai canh bao thi luu mot ban ghi.
+        if (data.state != previous_state && data.state != NORMAL && data.state != STARTING) {
+            for (int i = ALARM_HISTORY_SIZE - 1; i > 0; --i) {
+                data.history[i] = data.history[i - 1];
+            }
+            data.history[0] = (AlarmEvent) {
+                .state = data.state,
+                .elapsed_s = (uint32_t)((now - start_time_ms) / 1000),
+                .temperature = data.temperature,
+                .gas = data.gas,
+                .temperature_valid = data.temperature_valid,
+                .gas_valid = data.gas_valid
+            };
+            ++data.alarm_count;
+        }
+
         // Queue dai 1: ghi de bang BAN TONG HOP MOI NHAT.
         xQueueOverwrite(AlarmQueue, &data);
 
@@ -118,10 +145,9 @@ void MonitoringTask(void *parameter)
             previous_sensors_ready = sensors_ready;
         }
 
-        // Ghi queue truoc khi danh thuc cac task.
+        // Lam moi hai man hinh khi trang thai thay doi.
         if (data.state != previous_state) {
             previous_state = data.state;
-            xTaskNotifyGive(alarm_task_handle);
             xEventGroupSetBits(system_events, LCD_REFRESH_BIT | OLED_REFRESH_BIT);
         }
     }
@@ -137,10 +163,30 @@ void AlarmTask(void *parameter)
     bool previous_buzzer = false;
     int previous_state = -1;
     bool previous_sensors_ready = false;
+    int64_t mute_until_ms = 0;
+    bool ack_wait_release = false;
+    int64_t ack_release_ms = -1;
 
     while (1) {
-        // Thuc khi state doi, hoac sau 100 ms de giu nhip den va coi.
-        ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(100));
+        // ACK thi thuc ngay, het 100 ms thi tu kiem tra queue va cap nhat canh bao.
+        bool ack_pressed = ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(100)) > 0;
+        int64_t now = esp_timer_get_time() / 1000;
+
+        if (ack_pressed) {
+            ack_wait_release = true;
+            ack_release_ms = -1;
+        }
+        if (ack_wait_release) {
+            if (gpio_get_level(ACK_BUTTON_GPIO) == 0) {
+                ack_release_ms = -1;
+            } else if (ack_release_ms < 0) {
+                ack_release_ms = now;
+            } else if (now - ack_release_ms >= ACK_DEBOUNCE_MS) {
+                if (gpio_intr_enable(ACK_BUTTON_GPIO) == ESP_OK) {
+                    ack_wait_release = false;
+                }
+            }
+        }
 
         bool sensors_ready = (xEventGroupGetBits(system_events) & SENSORS_READY_BIT) != 0;
         if (sensors_ready != previous_sensors_ready) {
@@ -149,7 +195,24 @@ void AlarmTask(void *parameter)
         }
 
         if (xQueuePeek(AlarmQueue, &data, 0) == pdPASS) {
-            int64_t now = esp_timer_get_time() / 1000;
+            bool high_temp = data.state == HIGH_TEMP || data.state == HIGH_BOTH;
+            bool high_gas = data.state == HIGH_GAS || data.state == HIGH_BOTH;
+            bool new_hazard =
+                (high_temp && previous_state != HIGH_TEMP && previous_state != HIGH_BOTH) ||
+                (high_gas && previous_state != HIGH_GAS && previous_state != HIGH_BOTH);
+
+            // Neu co nguy co moi thi uu tien bao lai, ke ca khi ACK den cung luc.
+            if ((!high_temp && !high_gas) || new_hazard || now >= mute_until_ms) {
+                mute_until_ms = 0;
+            }
+            if (ack_pressed && (high_temp || high_gas) && !new_hazard && mute_until_ms == 0) {
+                mute_until_ms = now + ALARM_MUTE_MS;
+                ESP_LOGI("ALARM", "ACK: tat coi tam thoi 30 giay");
+            }
+            if (ack_pressed && data.state == NORMAL) {
+                xEventGroupSetBits(system_events, OLED_NEXT_PAGE_BIT);
+            }
+
             led = false;
             buzzer = false;
 
@@ -162,6 +225,10 @@ void AlarmTask(void *parameter)
             } else if (data.state == SENSOR_ERROR) {
                 led = true;
                 buzzer = (now % 3000 < 100);
+            }
+
+            if (mute_until_ms != 0) {
+                buzzer = false;
             }
 
             if (data.state != previous_state) {
@@ -184,7 +251,8 @@ void LCDTask(void *parameter)
     AlarmData data;
 
     while (1) {
-        xEventGroupWaitBits(system_events, LCD_REFRESH_BIT, pdTRUE, pdFALSE, portMAX_DELAY);
+        xEventGroupWaitBits(
+            system_events, LCD_REFRESH_BIT, pdTRUE, pdFALSE, portMAX_DELAY);
 
         if (xQueuePeek(AlarmQueue, &data, 0) == pdPASS) {
             hardware_display_lcd(&data);
@@ -196,12 +264,21 @@ void OLEDTask(void *parameter)
 {
     (void)parameter;
     AlarmData data;
+    OledPage page = OLED_PAGE_LIVE;
 
     while (1) {
-        xEventGroupWaitBits(
-            system_events, OLED_REFRESH_BIT, pdTRUE, pdFALSE, portMAX_DELAY);
+        EventBits_t bits = xEventGroupWaitBits(
+            system_events, OLED_REFRESH_BIT | OLED_NEXT_PAGE_BIT,
+            pdTRUE, pdFALSE, portMAX_DELAY);
 
         if (xQueuePeek(AlarmQueue, &data, 0) == pdPASS) {
+            // Uu tien hien trang thai canh bao hoac loi cam bien.
+            if (data.state != NORMAL) {
+                page = OLED_PAGE_LIVE;
+            } else if ((bits & OLED_NEXT_PAGE_BIT) != 0) {
+                page = page == OLED_PAGE_STATISTICS ? OLED_PAGE_LIVE : page + 1;
+            }
+
             if (data.temperature_valid) {
                 ESP_LOGI("OLED", "Temperature=%.1f C, Humidity=%.1f %%", data.temperature, data.humidity);
             } else {
@@ -209,7 +286,7 @@ void OLEDTask(void *parameter)
             }
             if (data.gas_valid) ESP_LOGI("OLED", "MQ2=%d, State=%d", data.gas, data.state);
             else ESP_LOGI("OLED", "MQ2=-- (chua co du lieu/loi), State=%d", data.state);
-            hardware_display_oled(&data);
+            hardware_display_oled(&data, page);
         }
     }
 }

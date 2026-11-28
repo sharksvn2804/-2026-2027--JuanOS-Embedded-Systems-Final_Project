@@ -12,10 +12,10 @@
 #define TASK_COUNT  6
 #define QUEUE_COUNT 2
 
-// 3 event bits:
 #define LCD_REFRESH_BIT   (1U << 0)
 #define OLED_REFRESH_BIT  (1U << 1)
 #define SENSORS_READY_BIT (1U << 2)
+#define OLED_NEXT_PAGE_BIT (1U << 3)
 
 #define SENSOR_TEMPERATURE 1
 #define SENSOR_GAS         2
@@ -27,6 +27,14 @@
 #define SENSOR_ERROR 4
 #define STARTING     5
 
+#define ALARM_HISTORY_SIZE 3
+
+typedef enum {
+    OLED_PAGE_LIVE,
+    OLED_PAGE_HISTORY,
+    OLED_PAGE_STATISTICS
+} OledPage;
+
 typedef struct {
     int sensor;
     float value;
@@ -36,12 +44,27 @@ typedef struct {
 } SensorData;
 
 typedef struct {
+    int state;
+    uint32_t elapsed_s;
+    float temperature;
+    int gas;
+    bool temperature_valid;
+    bool gas_valid;
+} AlarmEvent;
+
+typedef struct {
     float temperature;
     float humidity;
     int gas;
     bool temperature_valid;
     bool gas_valid;
     int state;
+    bool has_max_temperature;
+    bool has_max_gas;
+    float max_temperature;
+    int max_gas;
+    uint32_t alarm_count;
+    AlarmEvent history[ALARM_HISTORY_SIZE];
 } AlarmData;
 
 extern QueueHandle_t SensorDataQueue;
