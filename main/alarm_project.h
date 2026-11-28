@@ -7,12 +7,12 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "freertos/queue.h"
-#include "freertos/semphr.h"
 #include "freertos/event_groups.h"
 
 #define TASK_COUNT  6
 #define QUEUE_COUNT 2
 
+// 3 event bits:
 #define LCD_REFRESH_BIT   (1U << 0)
 #define OLED_REFRESH_BIT  (1U << 1)
 #define SENSORS_READY_BIT (1U << 2)
@@ -46,7 +46,7 @@ typedef struct {
 
 extern QueueHandle_t SensorDataQueue;
 extern QueueHandle_t AlarmQueue;
-extern SemaphoreHandle_t alarm_changed_sem;
+extern TaskHandle_t alarm_task_handle;
 extern EventGroupHandle_t system_events;
 extern int64_t start_time_ms;
 

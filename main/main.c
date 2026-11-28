@@ -11,7 +11,7 @@
 
 QueueHandle_t SensorDataQueue;
 QueueHandle_t AlarmQueue;
-SemaphoreHandle_t alarm_changed_sem;
+TaskHandle_t alarm_task_handle;
 EventGroupHandle_t system_events;
 int64_t start_time_ms;
 
@@ -33,11 +33,10 @@ void app_main(void)
         abort();
     }
 
-    alarm_changed_sem = xSemaphoreCreateBinary();
     system_events = xEventGroupCreate();
 
-    if (alarm_changed_sem == NULL || system_events == NULL) {
-        ESP_LOGE("MAIN", "Khong tao duoc semaphore hoac event group");
+    if (system_events == NULL) {
+        ESP_LOGE("MAIN", "Khong tao duoc event group");
         abort();
     }
 
@@ -58,13 +57,14 @@ void app_main(void)
         abort();
     }
 
-    if (xTaskCreate(MonitoringTask, "MonitoringTask", 4096, NULL, 4, NULL) != pdPASS) {
-        ESP_LOGE("MAIN", "Loi tao MonitoringTask");
+    // Tao AlarmTask truoc de MonitoringTask co handle gui notification.
+    if (xTaskCreate(AlarmTask, "AlarmTask", 3072, NULL, 5, &alarm_task_handle) != pdPASS) {
+        ESP_LOGE("MAIN", "Loi tao AlarmTask");
         abort();
     }
 
-    if (xTaskCreate(AlarmTask, "AlarmTask", 3072, NULL, 5, NULL) != pdPASS) {
-        ESP_LOGE("MAIN", "Loi tao AlarmTask");
+    if (xTaskCreate(MonitoringTask, "MonitoringTask", 4096, NULL, 4, NULL) != pdPASS) {
+        ESP_LOGE("MAIN", "Loi tao MonitoringTask");
         abort();
     }
 

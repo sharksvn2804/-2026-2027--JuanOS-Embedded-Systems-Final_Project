@@ -121,7 +121,7 @@ void MonitoringTask(void *parameter)
         // Ghi queue truoc khi danh thuc cac task.
         if (data.state != previous_state) {
             previous_state = data.state;
-            xSemaphoreGive(alarm_changed_sem);
+            xTaskNotifyGive(alarm_task_handle);
             xEventGroupSetBits(system_events, LCD_REFRESH_BIT | OLED_REFRESH_BIT);
         }
     }
@@ -140,7 +140,7 @@ void AlarmTask(void *parameter)
 
     while (1) {
         // Thuc khi state doi, hoac sau 100 ms de giu nhip den va coi.
-        xSemaphoreTake(alarm_changed_sem, pdMS_TO_TICKS(100));
+        ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(100));
 
         bool sensors_ready = (xEventGroupGetBits(system_events) & SENSORS_READY_BIT) != 0;
         if (sensors_ready != previous_sensors_ready) {
@@ -184,8 +184,7 @@ void LCDTask(void *parameter)
     AlarmData data;
 
     while (1) {
-        xEventGroupWaitBits(
-            system_events, LCD_REFRESH_BIT, pdTRUE, pdFALSE, portMAX_DELAY);
+        xEventGroupWaitBits(system_events, LCD_REFRESH_BIT, pdTRUE, pdFALSE, portMAX_DELAY);
 
         if (xQueuePeek(AlarmQueue, &data, 0) == pdPASS) {
             hardware_display_lcd(&data);
