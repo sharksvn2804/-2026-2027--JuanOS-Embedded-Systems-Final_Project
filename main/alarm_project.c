@@ -188,7 +188,14 @@ void AlarmTask(void *parameter)
             }
         }
 
-        bool sensors_ready = (xEventGroupGetBits(system_events) & SENSORS_READY_BIT) != 0;
+        EventBits_t bits = xEventGroupWaitBits(
+            system_events,
+            SENSORS_READY_BIT,
+            pdFALSE,  // Giữ nguyên bit sau khi đọc
+            pdFALSE,  // Chỉ cần một bit được đặt
+            0         // Kiểm tra ngay, không chờ
+        );
+        bool sensors_ready = (bits & SENSORS_READY_BIT) != 0;
         if (sensors_ready != previous_sensors_ready) {
             ESP_LOGI("SENSORS", "%s", sensors_ready ? "SENSORS READY" : "SENSORS NOT READY");
             previous_sensors_ready = sensors_ready;
@@ -251,8 +258,7 @@ void LCDTask(void *parameter)
     AlarmData data;
 
     while (1) {
-        xEventGroupWaitBits(
-            system_events, LCD_REFRESH_BIT, pdTRUE, pdFALSE, portMAX_DELAY);
+        xEventGroupWaitBits(system_events, LCD_REFRESH_BIT, pdTRUE, pdFALSE, portMAX_DELAY);
 
         if (xQueuePeek(AlarmQueue, &data, 0) == pdPASS) {
             hardware_display_lcd(&data);
@@ -267,9 +273,7 @@ void OLEDTask(void *parameter)
     OledPage page = OLED_PAGE_LIVE;
 
     while (1) {
-        EventBits_t bits = xEventGroupWaitBits(
-            system_events, OLED_REFRESH_BIT | OLED_NEXT_PAGE_BIT,
-            pdTRUE, pdFALSE, portMAX_DELAY);
+        EventBits_t bits = xEventGroupWaitBits(system_events, OLED_REFRESH_BIT | OLED_NEXT_PAGE_BIT, pdTRUE, pdFALSE, portMAX_DELAY);
 
         if (xQueuePeek(AlarmQueue, &data, 0) == pdPASS) {
             // Uu tien hien trang thai canh bao hoac loi cam bien.

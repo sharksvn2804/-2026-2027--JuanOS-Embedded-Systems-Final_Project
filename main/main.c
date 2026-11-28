@@ -96,7 +96,7 @@ void app_main(void)
         pdMS_TO_TICKS(500),
         pdTRUE,
         NULL,
-        display_refresh_callback
+        display_refresh_callback // Timer service callback
     );
 
     if (display_timer == NULL || xTimerStart(display_timer, 0) != pdPASS) {
